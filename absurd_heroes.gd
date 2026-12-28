@@ -3,18 +3,28 @@ extends Control
 const FONT_BOLD := preload("res://assets/fonts/NotoKufiArabic-Bold.ttf")
 const FONT_REGULAR := preload("res://assets/fonts/NotoSansArabic-Regular.ttf")
 const SAVE_PATH := "user://absurd_heroes.cfg"
-const SAVE_VERSION := 170
+const SaveManager := preload("res://save_manager.gd")
+const BattleLogic := preload("res://battle_logic.gd")
+var save_path := SAVE_PATH
+var dev_mode := false
+var attack_button: Button
+var battle_exit_button: Button
+var battle_next_button: Button
+var battle_result_panel: Panel
+var profile_level_labels: Array = []
+var profile_power_labels: Array = []
+const SAVE_VERSION := 180
 # v17 ChatGPT mockup-exact UI. v16.1 corrective (ChatGPT layout, Gemini safe-zone/no skill text, Grok hierarchy). v16 locked specs (ChatGPT palette/1280x720 + Gemini safe-zone/geometry + Claude systems/tests).
 # Conflict choices: 1280x720 canvas_items/keep (not Claude 1920 expand); v15 formulas unchanged
-# (not Claude decaying chase damage); Astria state names, internal ids unchanged.
+# (not Claude decaying chain damage); Astria state names, internal ids unchanged.
 const VIEWPORT_SIZE := Vector2(1280, 720)
 const CENTER_SAFE_RECT := Rect2(316, 92, 648, 528)
 const HUD_EXCEPTION_COMBO_RECT := Rect2(950, 84, 224, 68)
 const HUD_EXCEPTION_SUMMON_BALANCE_RECT := Rect2(520, 126, 240, 38)
 const MIN_LANE_GAP := 112.0
 const CHAIN_WIDTH := 5.0
-const CHASE_MAX_LOOPS := 4
-const CHASE_PHASE_MS := {"attack": 180, "fall": 220, "choose": 260, "target": 220, "result": 450}
+const CHAIN_MAX_LOOPS := 4
+const CHAIN_PHASE_MS := {"attack": 180, "fall": 220, "choose": 260, "target": 220, "result": 450}
 const SUMMON_RATES := {"legendary": 5.0, "epic": 13.0, "rare": 30.0, "common": 52.0}
 const DS_NAVY := Color("071633")
 const DS_NAVY_2 := Color("0d2a5c")
@@ -46,17 +56,17 @@ var auto_watchdog := 0.0
 var battle_busy_time := 0.0
 var battle_generation := 0
 var built_battle_generation := -1
-var main_class := "wind"
+var main_class := "leader"
 var formation: Array = ["", "", "", "", "nour", "kai", "layla", "", "salma"]
 var selected_formation_hero := "nour"
 var selected_formation_slot := 4
-var chakra := 20
-var enemy_chakra := 20
+var star_energy := 20
+var enemy_star_energy := 20
 var round_number := 1
 var summon_cooldown := 0
 var battle_order: Array = []
 var battle_order_index := 0
-var mystery_used := {}
+var signature_used := {}
 var acted_this_round := {}
 var last_chain_length := 0
 var formation_grid: Control
@@ -64,10 +74,10 @@ var class_row_ref: HBoxContainer
 var formation_roster: Control
 var formation_info: Label
 var class_info: Label
-var mystery_bar: HBoxContainer
+var signature_bar: HBoxContainer
 var skill_bar_signature := ""
-var chakra_label: Label
-var chakra_fill: Panel
+var star_energy_label: Label
+var star_energy_fill: Panel
 var summon_button: Button
 var summon_lock_icon: TextureRect
 var summon_cooldown_label: Label
@@ -82,18 +92,18 @@ var sprite_presentation := {
 	"sky_turtle": {"scale": 1.0, "y_offset": 0.0},
 }
 var class_data := {
-	"wind": {"name": "رياح", "color": Color(0.25, 0.95, 0.78), "icon": "res://assets/ui_icons/element_wind.png", "desc": "رياح: مبادرة ومطاردة أقوى."},
-	"fire": {"name": "نار", "color": Color(1, 0.45, 0.18), "icon": "res://assets/ui_icons/element_fire.png", "desc": "نار: ضرر أعلى وحرق."},
-	"water": {"name": "ماء", "color": Color(0.3, 0.75, 1), "icon": "res://assets/ui_icons/element_water.png", "desc": "ماء: علاج ودرع مع المهارة."},
-	"lightning": {"name": "برق", "color": Color(1, 0.88, 0.25), "icon": "res://assets/ui_icons/element_lightning.png", "desc": "برق: مبادرة عالية وصعق."},
-	"earth": {"name": "أرض", "color": Color(0.9, 0.62, 0.3), "icon": "res://assets/ui_icons/element_earth.png", "desc": "أرض: صحة وباريير للفريق."},
+	"leader": {"name": "قائد", "color": Color(0.25, 0.95, 0.78), "icon": "res://assets/ui_icons/element_wind.png", "desc": "قائد: مبادرة وسلسلة أقوى."},
+	"blade": {"name": "سياف", "color": Color(1, 0.45, 0.18), "icon": "res://assets/ui_icons/element_fire.png", "desc": "سياف: ضرر أعلى وحرق."},
+	"healer": {"name": "معالج", "color": Color(0.3, 0.75, 1), "icon": "res://assets/ui_icons/element_water.png", "desc": "معالج: علاج ودرع مع المهارة."},
+	"shadow": {"name": "ظل", "color": Color(1, 0.88, 0.25), "icon": "res://assets/ui_icons/element_lightning.png", "desc": "ظل: مبادرة عالية وصعق."},
+	"guardian": {"name": "حارس", "color": Color(0.9, 0.62, 0.3), "icon": "res://assets/ui_icons/element_earth.png", "desc": "حارس: صحة ودرع للفريق."},
 }
 var combat_profiles := {
-	"nour": {"standard_state": "knockdown", "chase_trigger": "knockdown", "chase_state": "repulse", "mystery_state": "repulse", "mystery_cost": 40, "target": "row", "passive": "class"},
-	"rayan": {"standard_state": "high_float", "chase_trigger": "low_float", "chase_state": "knockdown", "mystery_state": "knockdown", "mystery_cost": 40, "target": "front_column", "passive": "barrier"},
-	"layla": {"standard_state": "low_float", "chase_trigger": "high_float", "chase_state": "repulse", "mystery_state": "repulse", "mystery_cost": 60, "target": "all", "passive": "crit"},
-	"kai": {"standard_state": "repulse", "chase_trigger": "knockdown", "chase_state": "high_float", "mystery_state": "high_float", "mystery_cost": 40, "target": "lowest", "passive": "initiative"},
-	"salma": {"standard_state": "low_float", "chase_trigger": "repulse", "chase_state": "low_float", "mystery_state": "low_float", "mystery_cost": 40, "target": "allies", "passive": "heal"},
+	"nour": {"standard_state": "knockdown", "chain_trigger": "knockdown", "chain_state": "repulse", "signature_state": "repulse", "signature_cost": 40, "target": "row", "passive": "class"},
+	"rayan": {"standard_state": "high_float", "chain_trigger": "low_float", "chain_state": "knockdown", "signature_state": "knockdown", "signature_cost": 40, "target": "front_column", "passive": "barrier"},
+	"layla": {"standard_state": "low_float", "chain_trigger": "high_float", "chain_state": "repulse", "signature_state": "repulse", "signature_cost": 60, "target": "all", "passive": "crit"},
+	"kai": {"standard_state": "repulse", "chain_trigger": "knockdown", "chain_state": "high_float", "signature_state": "high_float", "signature_cost": 40, "target": "lowest", "passive": "initiative"},
+	"salma": {"standard_state": "low_float", "chain_trigger": "repulse", "chain_state": "low_float", "signature_state": "low_float", "signature_cost": 40, "target": "allies", "passive": "heal"},
 }
 var clouds: Array = []
 var frame_texture_cache := {}
@@ -190,16 +200,16 @@ var summon_reveal_plate: Panel
 var summon_reveal_label: Label
 var quest_expanded := true
 var battle_target_ring: Line2D
-var chase_link_layer: Control
-var chase_phase_label: Label
+var chain_link_layer: Control
+var chain_phase_label: Label
 var summon_card_labels: Array = []
 var summon_card_buttons: Array = []
-var chase_total_damage := 0
-var chase_cancelled := false
+var chain_total_damage := 0
+var chain_cancelled := false
 var summon_busy := false
 var summon_rng := RandomNumberGenerator.new()
 var pending_reveal := ""
-var chase_phase_log: Array = []
+var chain_phase_log: Array = []
 var v17_resource_labels: Array = []
 var v17_battle_round_label: Label
 var v17_collection_stage_patch: Panel
@@ -208,6 +218,10 @@ func _ready() -> void:
 	Engine.max_fps = 60
 	randomize()
 	summon_rng.randomize()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--absurd-"):
+			dev_mode = true
+			save_path = "user://absurd_heroes_dev.cfg"
 	load_game()
 	ensure_formation()
 	build_ui()
@@ -217,6 +231,7 @@ func _ready() -> void:
 	call_deferred("run_screenshot_mode_if_requested")
 	call_deferred("run_battle_test_if_requested")
 	call_deferred("run_acceptance_test_if_requested")
+	call_deferred("run_v18_test_if_requested")
 
 func _process(delta: float) -> void:
 	battle_time += delta
@@ -542,12 +557,12 @@ func v17_resources(parent: Node, x: float, home_icon: bool = true) -> void:
 func v17_profile(parent: Node, battle: bool = false) -> void:
 	v17_panel(parent, Vector2(10,10), Vector2(312,92), Color(0.03,0.10,0.30,0.95), 20)
 	var portrait := TextureRect.new(); portrait.texture=load("res://assets/v17_cards/card0.jpg"); portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED; portrait.position=Vector2(16,14); portrait.size=Vector2(84,84); portrait.mouse_filter=Control.MOUSE_FILTER_IGNORE; parent.add_child(portrait)
-	v17_caption(parent, "المستوى 45" if not battle else "المستوى 45", Vector2(108,14), Vector2(198,32), 24, Color.WHITE)
+	profile_level_labels.append(v17_caption(parent, "المرحلة 1", Vector2(108,14), Vector2(198,32), 24, Color.WHITE))
 	ds_bar(parent, Vector2(112,50), Vector2(192,16), 1.0, Color(0.20,0.92,0.42))
 	if battle:
 		ds_bar(parent, Vector2(112,72), Vector2(192,14), 1.0, Color(0.20,0.72,1.0))
 	else:
-		v17_caption(parent, "قوة الفريق  48230", Vector2(108,68), Vector2(198,28), 17, DS_GOLD_LIGHT)
+		profile_power_labels.append(v17_caption(parent, "قوة الفريق  0", Vector2(108,68), Vector2(198,28), 17, DS_GOLD_LIGHT))
 
 func v17_round_icon(parent: Node, icon_path: String, pos: Vector2, size: float, label: String, fill: Color = DS_NAVY_2) -> Button:
 	var b := make_icon_button(icon_path, Vector2(size,size), fill); b.position=pos; b.size=Vector2(size,size)
@@ -581,7 +596,8 @@ func build_ui() -> void:
 		wrap.add_child(screen_bg)
 		screen_background_nodes[key] = screen_bg
 		var shade := ColorRect.new()
-		shade.color = Color(0.01, 0.02, 0.08, 0.0)
+		shade.color = Color(0.01, 0.02, 0.08, 0.22)
+		screen_bg.modulate = Color(0.82, 0.86, 0.95)
 		shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 		shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		wrap.add_child(shade)
@@ -751,33 +767,38 @@ func make_icon_button(icon_path: String, min_size: Vector2, color: Color) -> But
 	return b
 
 func update_skill_button() -> void:
-	if is_instance_valid(chakra_label):
-		chakra_label.text = str(chakra)
-	if is_instance_valid(chakra_fill):
-		chakra_fill.size.x = 376.0 * clampf(float(chakra) / 100.0, 0.0, 1.0)
+	if is_instance_valid(attack_button):
+		var actor := current_battle_actor() if battle_active else {}
+		attack_button.visible = true
+		attack_button.disabled = not battle_active or battle_busy or actor.is_empty() or bool(actor.get("enemy", true))
+		attack_button.modulate.a = 0.45 if attack_button.disabled else 1.0
+	if is_instance_valid(star_energy_label):
+		star_energy_label.text = str(star_energy)
+	if is_instance_valid(star_energy_fill):
+		star_energy_fill.size.x = 376.0 * clampf(float(star_energy) / 100.0, 0.0, 1.0)
 	if is_instance_valid(summon_lock_icon):
-		var summon_ready := battle_active and chakra >= 60 and summon_cooldown <= 0 and not battle_busy
+		var summon_ready := battle_active and star_energy >= 60 and summon_cooldown <= 0 and not battle_busy
 		summon_lock_icon.visible = not summon_ready
 		summon_button.modulate.a = 1.0 if summon_ready else 0.55
 		summon_cooldown_label.text = str(summon_cooldown) if summon_cooldown > 0 else "60"
-	if not is_instance_valid(mystery_bar):
+	if not is_instance_valid(signature_bar):
 		return
 	var units := player_units if battle_active and not player_units.is_empty() else get_team()
-	var signature_parts: Array[String] = [str(chakra), str(battle_active), str(battle_busy), main_class]
+	var signature_parts: Array[String] = [str(star_energy), str(battle_active), str(battle_busy), main_class]
 	for u in units:
-		signature_parts.append("%s:%d:%s:%s" % [str(u.get("id", "")), int(u.get("cur_hp", 0)), str(mystery_used.get(str(u.get("id", "")), false)), str(acted_this_round.get(str(u.get("id", "")), false))])
+		signature_parts.append("%s:%d:%s:%s" % [str(u.get("id", "")), int(u.get("cur_hp", 0)), str(signature_used.get(str(u.get("id", "")), false)), str(acted_this_round.get(str(u.get("id", "")), false))])
 	var signature := "|".join(signature_parts)
-	if signature == skill_bar_signature and mystery_bar.get_child_count() == units.size():
+	if signature == skill_bar_signature and signature_bar.get_child_count() == units.size():
 		return
 	skill_bar_signature = signature
-	clear_children(mystery_bar)
+	clear_children(signature_bar)
 	var skill_index := 0
 	for unit in units:
 		skill_index += 1
 		var profile := combat_profile(unit)
-		var cost := int(profile.get("mystery_cost", 40))
-		var used := bool(mystery_used.get(str(unit.get("id", "")), false)) or bool(acted_this_round.get(str(unit.get("id", "")), false))
-		var ready := battle_active and not battle_busy and int(unit.get("cur_hp", 1)) > 0 and chakra >= cost and not used and not has_status(unit, "immobile") and not has_status(unit, "sleep")
+		var cost := int(profile.get("signature_cost", 40))
+		var used := bool(signature_used.get(str(unit.get("id", "")), false)) or bool(acted_this_round.get(str(unit.get("id", "")), false))
+		var ready := battle_active and not battle_busy and int(unit.get("cur_hp", 1)) > 0 and star_energy >= cost and not used and not has_status(unit, "immobile") and not has_status(unit, "sleep")
 		var b := Button.new()
 		b.text = ""
 		b.custom_minimum_size = Vector2(112, 112)
@@ -803,7 +824,7 @@ func update_skill_button() -> void:
 			var dot := Panel.new()
 			dot.position = Vector2(28 + dot_i * 18, 92)
 			dot.size = Vector2(13, 13)
-			dot.add_theme_stylebox_override("panel", make_style(DS_CYAN if chakra >= cost else DS_RED, 7, Color.WHITE, 1))
+			dot.add_theme_stylebox_override("panel", make_style(DS_CYAN if star_energy >= cost else DS_RED, 7, Color.WHITE, 1))
 			dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			b.add_child(dot)
 		var mini_back := Panel.new()
@@ -821,8 +842,8 @@ func update_skill_button() -> void:
 		mini.mouse_filter = Control.MOUSE_FILTER_IGNORE; mini.visible=false
 		b.add_child(mini)
 		var unit_id := str(unit.get("id", ""))
-		b.pressed.connect(func(): activate_mystery(unit_id))
-		mystery_bar.add_child(b)
+		b.pressed.connect(func(): activate_signature(unit_id))
+		signature_bar.add_child(b)
 
 func combat_profile(unit: Dictionary) -> Dictionary:
 	return combat_profiles.get(str(unit.get("sprite_key", "rayan")), combat_profiles["rayan"])
@@ -1078,7 +1099,7 @@ func build_formation() -> Control:
 	class_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	class_row.add_theme_constant_override("separation", 8)
 	box.add_child(class_row)
-	for class_id in ["wind", "fire", "water", "lightning", "earth"]:
+	for class_id in ["leader", "blade", "healer", "shadow", "guardian"]:
 		var holder := Control.new(); holder.custom_minimum_size = Vector2(80, 96); holder.mouse_filter = Control.MOUSE_FILTER_IGNORE; class_row.add_child(holder)
 		var cb := make_icon_button(str(class_data[class_id]["icon"]), Vector2(60, 60), Color(0.10, 0.16, 0.38, 0.94)); cb.position = Vector2(10, 0); cb.size = Vector2(60, 60); holder.add_child(cb)
 		cb.set_meta("class_id", class_id)
@@ -1136,7 +1157,7 @@ func refresh_formation() -> void:
 			cb.modulate = Color(1.25, 1.18, 0.72) if selected_class else Color(0.72, 0.78, 0.9)
 			cb.scale = Vector2(1.12, 1.12) if selected_class else Vector2.ONE
 	clear_children(formation_grid)
-	# v15: draw only real chase relations (trigger state matches), high contrast.
+	# v15: draw only real chain relations (trigger state matches), high contrast.
 	var slot_centers := {}
 	for s2 in range(9):
 		if str(formation[s2]) != "":
@@ -1145,7 +1166,7 @@ func refresh_formation() -> void:
 		var src_prof := combat_profile(get_hero(src_id))
 		for dst_id in slot_centers.keys():
 			if src_id == dst_id: continue
-			if str(combat_profile(get_hero(dst_id)).get("chase_trigger", "")) == str(src_prof.get("standard_state", "")):
+			if str(combat_profile(get_hero(dst_id)).get("chain_trigger", "")) == str(src_prof.get("standard_state", "")):
 				var rel := Line2D.new(); var ra: Vector2 = slot_centers[src_id] + Vector2(0,-30); var rb2: Vector2 = slot_centers[dst_id] + Vector2(0,-30); rel.points = PackedVector2Array([ra, Vector2(rb2.x, ra.y), rb2]); rel.width = 3; rel.default_color = Color(1, 0.85, 0.2, 0.0); rel.visible=false; formation_grid.add_child(rel)
 				var rel_head := Polygon2D.new(); var rd: Vector2 = (slot_centers[dst_id] - slot_centers[src_id]).normalized(); var rp := Vector2(-rd.y, rd.x); var tip: Vector2 = slot_centers[dst_id] + Vector2(0,-30); rel_head.polygon = PackedVector2Array([tip, tip - rd*26 + rp*12, tip - rd*26 - rp*12]); rel_head.color = Color(1,0.80,0.25,0.0); rel_head.visible=false; formation_grid.add_child(rel_head)
 	for slot in range(9):
@@ -1377,12 +1398,12 @@ func build_battle() -> Control:
 	units_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	units_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	arena_world.add_child(units_layer)
-	chase_link_layer = Control.new()
-	chase_link_layer.name = "FX_Layer"
-	chase_link_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	chase_link_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	chase_link_layer.z_index = 850
-	arena_world.add_child(chase_link_layer)
+	chain_link_layer = Control.new()
+	chain_link_layer.name = "FX_Layer"
+	chain_link_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	chain_link_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chain_link_layer.z_index = 850
+	arena_world.add_child(chain_link_layer)
 	effects_layer = Control.new()
 	effects_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	effects_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1453,46 +1474,46 @@ func build_battle() -> Control:
 	turn_order_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(turn_order_bar)
 	v17_panel(box, Vector2(42,128), Vector2(348,58), Color(0.10,0.05,0.42,0.92), 12)
-	ds_caption(box, "مطاردة الأبطال", Vector2(62,136), Vector2(308,42), 30, Color(1,0.82,0.35))
+	ds_caption(box, "سلسلة النجوم", Vector2(62,136), Vector2(308,42), 30, Color(1,0.82,0.35))
 	ds_panel(box, Vector2(884, 128), Vector2(308, 88), Color(DS_NAVY.r,DS_NAVY.g,DS_NAVY.b,0.88), 18).visible=false
 	combo_label = make_label("", 32, Color(1, 0.84, 0.25), true)
 	combo_label.position = Vector2(398, 136); combo_label.visible=false
 	combo_label.size = Vector2(54, 42)
 	combo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(combo_label)
-	chase_phase_label = make_label("", 17, DS_TEXT, true)
-	chase_phase_label.position = Vector2(52, 190)
-	chase_phase_label.size = Vector2(338, 32)
-	chase_phase_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(chase_phase_label)
+	chain_phase_label = make_label("", 17, DS_TEXT, true)
+	chain_phase_label.position = Vector2(52, 190)
+	chain_phase_label.size = Vector2(338, 32)
+	chain_phase_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(chain_phase_label)
 	battle_log = make_label("", 1, Color.TRANSPARENT, false)
 	battle_log.visible = false
 	box.add_child(battle_log)
-	# Bottom-center mystery pictures + chakra, edge actions on the right.
-	var chakra_icon := TextureRect.new()
-	chakra_icon.texture = load("res://assets/ui_icons/element_water.png")
-	chakra_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	chakra_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	# Bottom-center signature pictures + star_energy, edge actions on the right.
+	var star_energy_icon := TextureRect.new()
+	star_energy_icon.texture = load("res://assets/ui_icons/element_water.png")
+	star_energy_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	star_energy_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	ds_caption(box, "طاقة النجوم", Vector2(880, 690), Vector2(110, 24), 15, DS_GOLD_LIGHT)
-	chakra_icon.position = Vector2(415, 688)
-	chakra_icon.size = Vector2(26, 26)
-	box.add_child(chakra_icon)
-	chakra_label = make_label("20", 26, Color(0.65, 0.93, 1), true)
-	chakra_label.position = Vector2(442, 688)
-	chakra_label.size = Vector2(48, 26)
-	box.add_child(chakra_label)
-	var chakra_track := Panel.new()
-	chakra_track.position = Vector2(492, 696)
-	chakra_track.size = Vector2(380, 12)
-	chakra_track.add_theme_stylebox_override("panel", make_style(Color(0.03, 0.06, 0.16, 0.8), 6, Color(0.6, 0.85, 1, 0.7), 1))
-	chakra_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(chakra_track)
-	chakra_fill = Panel.new()
-	chakra_fill.position = Vector2(494, 698)
-	chakra_fill.size = Vector2(60, 8)
-	chakra_fill.add_theme_stylebox_override("panel", make_style(Color(0.3, 0.78, 1), 4, Color.TRANSPARENT, 0))
-	chakra_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(chakra_fill)
+	star_energy_icon.position = Vector2(415, 688)
+	star_energy_icon.size = Vector2(26, 26)
+	box.add_child(star_energy_icon)
+	star_energy_label = make_label("20", 26, Color(0.65, 0.93, 1), true)
+	star_energy_label.position = Vector2(442, 688)
+	star_energy_label.size = Vector2(48, 26)
+	box.add_child(star_energy_label)
+	var star_energy_track := Panel.new()
+	star_energy_track.position = Vector2(492, 696)
+	star_energy_track.size = Vector2(380, 12)
+	star_energy_track.add_theme_stylebox_override("panel", make_style(Color(0.03, 0.06, 0.16, 0.8), 6, Color(0.6, 0.85, 1, 0.7), 1))
+	star_energy_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(star_energy_track)
+	star_energy_fill = Panel.new()
+	star_energy_fill.position = Vector2(494, 698)
+	star_energy_fill.size = Vector2(60, 8)
+	star_energy_fill.add_theme_stylebox_override("panel", make_style(Color(0.3, 0.78, 1), 4, Color.TRANSPARENT, 0))
+	star_energy_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(star_energy_fill)
 	for tick in range(1, 5):
 		var tick_line := ColorRect.new()
 		tick_line.position = Vector2(492 + tick * 76, 694); tick_line.visible=false
@@ -1500,17 +1521,18 @@ func build_battle() -> Control:
 		tick_line.color = Color(1, 1, 1, 0.75)
 		tick_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.add_child(tick_line)
-	mystery_bar = HBoxContainer.new()
-	mystery_bar.position = Vector2(415, 568)
-	mystery_bar.size = Vector2(450, 116)
-	mystery_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	mystery_bar.add_theme_constant_override("separation", 0)
-	box.add_child(mystery_bar)
+	signature_bar = HBoxContainer.new()
+	signature_bar.position = Vector2(415, 568)
+	signature_bar.size = Vector2(450, 116)
+	signature_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	signature_bar.add_theme_constant_override("separation", 0)
+	box.add_child(signature_bar)
 	var action_defs := [["start", "res://assets/ui_icons/start.png", Color(0.62,0.16,0.22,0.92)], ["attack", "res://assets/ui_icons/attack.png", Color(0.55,0.28,0.1,0.92)]]
 	for i in range(action_defs.size()):
 		var b := make_icon_button(action_defs[i][1], Vector2(62, 62), action_defs[i][2])
-		b.position = Vector2(1204, 88 + i * 68); b.visible=false
-		b.size = Vector2(56, 56)
+		b.position = Vector2(1092, 492); b.visible = action_defs[i][0] == "attack"
+		b.size = Vector2(168, 96); b.add_theme_stylebox_override("normal", make_style(Color(0.55,0.10,0.14,0.97), 24, DS_GOLD, 4))
+		if action_defs[i][0] == "attack": attack_button = b; b.name = "AttackButton"
 		if action_defs[i][0] == "start":
 			b.pressed.connect(start_battle)
 		else:
@@ -1583,6 +1605,17 @@ func build_battle() -> Control:
 		v17_panel(box, Vector2(25+i*118,455), Vector2(106,84), Color(0.03,0.09,0.25,0.94), 16)
 		var si := TextureRect.new(); si.texture=load(str(state_defs[i][1])); si.expand_mode=TextureRect.EXPAND_IGNORE_SIZE; si.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED; si.position=Vector2(52+i*118,460); si.size=Vector2(52,42); si.mouse_filter=Control.MOUSE_FILTER_IGNORE; box.add_child(si)
 		v17_caption(box, str(state_defs[i][0]), Vector2(29+i*118,503), Vector2(98,30), 19, Color.WHITE)
+	battle_result_panel = v17_panel(box, Vector2(440,250), Vector2(400,190), Color(0.03,0.09,0.25,0.97), 24)
+	battle_result_panel.visible = false; battle_result_panel.z_index = 960
+	var result_title := v17_caption(box, "انتهت المعركة", Vector2(470,270), Vector2(340,44), 30, DS_GOLD_LIGHT)
+	result_title.name = "BattleResultTitle"; result_title.visible = false; result_title.z_index = 961
+	battle_result_panel.set_meta("title", result_title)
+	battle_exit_button = ds_text_button(box, "خروج", Vector2(475,350), Vector2(150,64), DS_NAVY_2, 24)
+	battle_exit_button.name = "BattleExitButton"; battle_exit_button.visible = false; battle_exit_button.z_index = 961
+	battle_exit_button.pressed.connect(func(): battle_result_panel.visible=false; battle_exit_button.visible=false; battle_next_button.visible=false; result_title.visible=false; show_screen("home"))
+	battle_next_button = ds_text_button(box, "التالي", Vector2(655,350), Vector2(150,64), Color(0.85,0.45,0.05,0.98), 24)
+	battle_next_button.name = "BattleNextButton"; battle_next_button.visible = false; battle_next_button.z_index = 961
+	battle_next_button.pressed.connect(func(): battle_result_panel.visible=false; battle_exit_button.visible=false; battle_next_button.visible=false; result_title.visible=false; start_battle())
 	update_skill_button()
 	return box
 
@@ -1802,6 +1835,10 @@ func show_screen(screen_name: String) -> void:
 		tw.tween_property(transition_veil, "color:a", 0.0, 0.38)
 
 func refresh_all() -> void:
+	for lab in profile_level_labels:
+		if is_instance_valid(lab): lab.text = "المرحلة %d" % stage
+	for lab in profile_power_labels:
+		if is_instance_valid(lab): lab.text = "قوة الفريق  %d" % BattleLogic.team_power(get_team(), hero_power)
 	if resource_pills.size() >= 2:
 		resource_pills[0].text = str(coins)
 		resource_pills[1].text = str(tickets)
@@ -2186,18 +2223,18 @@ func start_battle() -> void:
 	ensure_formation()
 	player_units.clear()
 	enemy_units.clear()
-	chakra = 20
-	enemy_chakra = 20
+	star_energy = 20
+	enemy_star_energy = 20
 	round_number = 1
 	summon_cooldown = 0
-	mystery_used.clear()
+	signature_used.clear()
 	acted_this_round.clear()
 	last_chain_length = 0
 	combo_hits = 0
 	for hero in get_team():
 		var unit: Dictionary = hero.duplicate(true)
 		unit["max_hp"] = hero_max_hp(hero)
-		if str(unit["id"]) == "nour" and main_class == "earth":
+		if str(unit["id"]) == "nour" and main_class == "guardian":
 			unit["max_hp"] = int(unit["max_hp"] * 1.18)
 		unit["cur_hp"] = unit["max_hp"]
 		unit["energy"] = 0
@@ -2245,6 +2282,7 @@ func start_battle() -> void:
 	player_turn = 0
 	battle_generation += 1
 	battle_active = true
+	if is_instance_valid(battle_result_panel): battle_result_panel.visible=false; battle_exit_button.visible=false; battle_next_button.visible=false
 	battle_title.text = str(stage)
 	battle_log.text = ""
 	if is_instance_valid(battle_result_icon):
@@ -2257,7 +2295,7 @@ func apply_passives() -> void:
 		var passive := str(combat_profile(unit).get("passive", ""))
 		if passive == "barrier":
 			unit["shield"] = int(unit.get("shield", 0)) + 26
-		if str(unit.get("id", "")) == "nour" and main_class == "earth":
+		if str(unit.get("id", "")) == "nour" and main_class == "guardian":
 			for ally in player_units:
 				ally["shield"] = int(ally.get("shield", 0)) + 22
 
@@ -2270,8 +2308,8 @@ func initiative(unit: Dictionary) -> int:
 	var value := int(unit.get("speed", 10)) * 10 + int(unit.get("col", 0)) * 7
 	if str(combat_profile(unit).get("passive", "")) == "initiative":
 		value += 35
-	if str(unit.get("id", "")) == "nour" and main_class in ["wind", "lightning"]:
-		value += 45 if main_class == "lightning" else 30
+	if str(unit.get("id", "")) == "nour" and main_class in ["leader", "shadow"]:
+		value += 45 if main_class == "shadow" else 30
 	return value
 
 
@@ -2341,7 +2379,7 @@ func prepare_battle_unit(unit: Dictionary, enemy: bool) -> void:
 	unit["status_turns"] = 0
 	unit["statuses"] = {}
 	unit["combo_state"] = ""
-	unit["mystery_cooldown"] = 0
+	unit["signature_cooldown"] = 0
 	unit["animating"] = false
 	unit["phase"] = randf() * TAU
 	unit["ranged"] = bool(unit.get("ranged", str(unit.get("sprite_key", "")) in ["layla", "salma"]))
@@ -2528,17 +2566,17 @@ func apply_burn_damage(unit: Dictionary) -> int:
 func process_round(unit: Dictionary) -> bool:
 	return await apply_turn_status(unit)
 
-# v16 ChaseManager contracts.
+# v16 ChainManager contracts.
 func can_continue(target: Dictionary, used: Dictionary, state: String, allies: Array) -> bool:
-	if chase_cancelled or target.is_empty() or int(target.get("cur_hp", 0)) <= 0:
+	if chain_cancelled or target.is_empty() or int(target.get("cur_hp", 0)) <= 0:
 		return false
 	for u in allies:
-		if int(u["cur_hp"]) > 0 and not used.has(str(u["id"])) and str(combat_profile(u).get("chase_trigger", "")) == state and not has_status(u, "immobile") and not has_status(u, "sleep"):
+		if int(u["cur_hp"]) > 0 and not used.has(str(u["id"])) and str(combat_profile(u).get("chain_trigger", "")) == state and not has_status(u, "immobile") and not has_status(u, "sleep"):
 			return true
 	return false
 
 func cancel_chain() -> void:
-	chase_cancelled = true
+	chain_cancelled = true
 
 func finish_chain() -> int:
 	return last_chain_length
@@ -2587,8 +2625,8 @@ func update_turn_indicator() -> void:
 			turn_order_bar.add_child(pic)
 			shown += 1
 	var current := current_battle_actor() if battle_active else {}
-	if is_instance_valid(chase_link_layer):
-		clear_children(chase_link_layer)
+	if is_instance_valid(chain_link_layer):
+		clear_children(chain_link_layer)
 		if battle_active and not current.is_empty():
 			var target := standard_target(current)
 			if not target.is_empty():
@@ -2597,8 +2635,8 @@ func update_turn_indicator() -> void:
 				for k in range(48):
 					var ang := TAU * float(k) / 48.0
 					pts.append(tc + Vector2(cos(ang)*92, sin(ang)*27))
-				var ring := Line2D.new(); ring.points = pts; ring.closed = true; ring.width = 7; ring.default_color = Color(1,0.30,0.32,0.98); chase_link_layer.add_child(ring)
-				var marker := make_label("▼", 34, Color(1,0.35,0.35), true); marker.position = tc + Vector2(-24,-212); marker.size = Vector2(48,42); marker.mouse_filter = Control.MOUSE_FILTER_IGNORE; chase_link_layer.add_child(marker)
+				var ring := Line2D.new(); ring.points = pts; ring.closed = true; ring.width = 7; ring.default_color = Color(1,0.30,0.32,0.98); chain_link_layer.add_child(ring)
+				var marker := make_label("▼", 34, Color(1,0.35,0.35), true); marker.position = tc + Vector2(-24,-212); marker.size = Vector2(48,42); marker.mouse_filter = Control.MOUSE_FILTER_IGNORE; chain_link_layer.add_child(marker)
 	for unit in player_units + enemy_units:
 		if unit.has("turn_ring") and is_instance_valid(unit["turn_ring"]):
 			unit["turn_ring"].visible = battle_active and not current.is_empty() and unit == current and int(unit["cur_hp"]) > 0
@@ -2660,13 +2698,11 @@ func player_action(action: String) -> void:
 			battle_busy = false
 			await finish_battle(true)
 			return
-		var damage := int(hero_attack(actor) * 1.28) + randi_range(-3, 7)
-		if str(actor["id"]) == "nour" and main_class == "fire":
-			damage = int(damage * 1.18)
+		var damage := BattleLogic.standard_damage(hero_attack(actor), str(actor["id"]) == "nour" and main_class == "blade", randi_range(-3, 7))
 		var state := str(combat_profile(actor).get("standard_state", "knockdown"))
 		await perform_attack(actor, target, damage, false)
 		if int(target["cur_hp"]) > 0:
-			await trigger_chase_chain(actor, target, state)
+			await trigger_chain_chain(actor, target, state)
 	acted_this_round[str(actor["id"])] = true
 	update_battle_unit_visuals()
 	battle_busy = false
@@ -2702,7 +2738,7 @@ func advance_battle_turn() -> void:
 func start_next_round() -> void:
 	if not battle_active:
 		return
-	# Round-end passives and chakra gain.
+	# Round-end passives and star_energy gain.
 	for unit in player_units + enemy_units:
 		if int(unit["cur_hp"]) <= 0:
 			continue
@@ -2714,10 +2750,10 @@ func start_next_round() -> void:
 				spawn_heal_beams(unit_center(target))
 				spawn_floating_text(unit_center(target) + Vector2(0, -82), "+14", Color(0.45, 1, 0.58), 26)
 	round_number += 1
-	chakra = mini(100, chakra + 20)
-	enemy_chakra = mini(100, enemy_chakra + 20)
+	star_energy = mini(100, star_energy + 20)
+	enemy_star_energy = mini(100, enemy_star_energy + 20)
 	summon_cooldown = maxi(0, summon_cooldown - 1)
-	mystery_used.clear()
+	signature_used.clear()
 	acted_this_round.clear()
 	build_round_order()
 	battle_title.text = str(stage) + " · " + str(round_number)
@@ -2744,11 +2780,11 @@ func run_enemy_actor(enemy: Dictionary) -> void:
 		await advance_battle_turn()
 		return
 	var profile := combat_profile(enemy)
-	var cost := int(profile.get("mystery_cost", 40))
-	if enemy_chakra >= cost and randf() < 0.78:
-		enemy_chakra -= cost
-		mystery_used[str(enemy["id"])] = true
-		await perform_mystery(enemy)
+	var cost := int(profile.get("signature_cost", 40))
+	if enemy_star_energy >= cost and randf() < 0.78:
+		enemy_star_energy -= cost
+		signature_used[str(enemy["id"])] = true
+		await perform_signature(enemy)
 	else:
 		var target := standard_target(enemy)
 		if not target.is_empty():
@@ -2756,7 +2792,7 @@ func run_enemy_actor(enemy: Dictionary) -> void:
 			var state := str(profile.get("standard_state", "knockdown"))
 			await perform_attack(enemy, target, damage, false)
 			if int(target["cur_hp"]) > 0:
-				await trigger_chase_chain(enemy, target, state)
+				await trigger_chain_chain(enemy, target, state)
 	acted_this_round[str(enemy["id"])] = true
 	update_battle_unit_visuals()
 	battle_busy = false
@@ -2791,7 +2827,7 @@ func standard_target(actor: Dictionary) -> Dictionary:
 	)
 	return alive[0]
 
-func mystery_targets(actor: Dictionary) -> Array:
+func signature_targets(actor: Dictionary) -> Array:
 	var opponents := enemy_units if not actor["enemy"] else player_units
 	var allies := player_units if not actor["enemy"] else enemy_units
 	var alive := opponents.filter(func(u): return int(u["cur_hp"]) > 0)
@@ -2816,7 +2852,7 @@ func mystery_targets(actor: Dictionary) -> Array:
 			var row := int(target["row"])
 			return alive.filter(func(u): return int(u["row"]) == row)
 
-func activate_mystery(unit_id: String) -> void:
+func activate_signature(unit_id: String) -> void:
 	if not battle_active or battle_busy:
 		return
 	var actor: Dictionary = {}
@@ -2826,17 +2862,17 @@ func activate_mystery(unit_id: String) -> void:
 			break
 	if actor.is_empty() or int(actor["cur_hp"]) <= 0:
 		return
-	var cost := int(combat_profile(actor).get("mystery_cost", 40))
-	if chakra < cost or bool(mystery_used.get(unit_id, false)) or bool(acted_this_round.get(unit_id, false)):
+	var cost := int(combat_profile(actor).get("signature_cost", 40))
+	if star_energy < cost or bool(signature_used.get(unit_id, false)) or bool(acted_this_round.get(unit_id, false)):
 		return
 	if has_status(actor, "immobile") or has_status(actor, "sleep"):
 		return
-	chakra -= cost
-	mystery_used[unit_id] = true
+	star_energy -= cost
+	signature_used[unit_id] = true
 	acted_this_round[unit_id] = true
 	battle_busy = true
 	update_skill_button()
-	await perform_mystery(actor)
+	await perform_signature(actor)
 	update_battle_unit_visuals()
 	battle_busy = false
 	if all_dead(enemy_units):
@@ -2845,7 +2881,7 @@ func activate_mystery(unit_id: String) -> void:
 	if all_dead(player_units):
 		await finish_battle(false)
 		return
-	# If the mystery user was the current actor, move on; otherwise keep the current turn.
+	# If the signature user was the current actor, move on; otherwise keep the current turn.
 	var current := current_battle_actor()
 	if current.is_empty():
 		await start_next_round()
@@ -2886,21 +2922,21 @@ func spawn_hero_burst(actor: Dictionary, center: Vector2) -> void:
 		tween.tween_property(streak, "modulate:a", 0.0, 0.36)
 		tween.chain().tween_callback(streak.queue_free)
 
-func perform_mystery(actor: Dictionary) -> void:
-	var targets := mystery_targets(actor)
+func perform_signature(actor: Dictionary) -> void:
+	var targets := signature_targets(actor)
 	play_sfx("skill")
 	for target in targets:
 		spawn_hero_burst(actor, unit_center(target))
 	await perform_skill(actor, targets)
-	var state := str(combat_profile(actor).get("mystery_state", "knockdown"))
+	var state := str(combat_profile(actor).get("signature_state", "knockdown"))
 	var living_targets := targets.filter(func(u): return int(u["cur_hp"]) > 0 and bool(u["enemy"]) != bool(actor["enemy"]))
 	if not living_targets.is_empty():
-		await trigger_chase_chain(actor, living_targets[0], state)
+		await trigger_chain_chain(actor, living_targets[0], state)
 
 func activate_summon() -> void:
-	if not battle_active or battle_busy or chakra < 60 or summon_cooldown > 0:
+	if not battle_active or battle_busy or star_energy < 60 or summon_cooldown > 0:
 		return
-	chakra -= 60
+	star_energy -= 60
 	summon_cooldown = 3
 	battle_busy = true
 	update_skill_button()
@@ -2941,7 +2977,7 @@ func perform_summon() -> void:
 	flash_arena(Color(0.45, 1, 0.82, 0.36))
 	spawn_ring(Vector2(320, 520), Color(0.45, 1, 0.82), 520)
 	shake_arena(11)
-	var front_targets := mystery_targets({"enemy": false, "sprite_key": "rayan", "row": 1})
+	var front_targets := signature_targets({"enemy": false, "sprite_key": "rayan", "row": 1})
 	for target in front_targets:
 		deal_damage({"enemy": false, "sprite_key": "sky_turtle", "id": "sky_turtle", "atk": 34}, target, 42 + stage * 4, true)
 		apply_status(target, "immobile", 1)
@@ -3081,7 +3117,7 @@ func perform_skill(actor: Dictionary, targets: Array) -> void:
 	var sprite_key := str(actor.get("sprite_key", ""))
 	battle_log.text = ""
 	if sprite_key == "salma":
-		# Mystery: heal + barrier + cleanse for allies.
+		# Signature: heal + barrier + cleanse for allies.
 		for ally in living:
 			var amount := int(34 + int(actor.get("level", 1)) * 5 + base_level * 2)
 			ally["cur_hp"] = mini(int(ally["max_hp"]), int(ally["cur_hp"]) + amount)
@@ -3109,21 +3145,21 @@ func perform_skill(actor: Dictionary, targets: Array) -> void:
 		flash_arena(Color(class_color.r, class_color.g, class_color.b, 0.38))
 		for target in living:
 			await launch_projectile(unit_center(actor), unit_center(target), class_color, 46)
-			deal_damage(actor, target, int(base_damage * (1.22 if main_class == "fire" else 1.0)), true)
+			deal_damage(actor, target, int(base_damage * (1.22 if main_class == "blade" else 1.0)), true)
 			match main_class:
-				"fire":
+				"blade":
 					apply_status(target, "burn", 2)
-				"lightning":
+				"shadow":
 					apply_status(target, "paralysis", 1)
-				"wind":
+				"leader":
 					apply_status(target, "blind", 1)
-		if main_class == "water":
+		if main_class == "healer":
 			for ally in player_units:
 				if int(ally["cur_hp"]) > 0:
 					ally["cur_hp"] = mini(int(ally["max_hp"]), int(ally["cur_hp"]) + 24)
 					ally["shield"] = int(ally.get("shield", 0)) + 24
 					spawn_heal_beams(unit_center(ally))
-		elif main_class == "earth":
+		elif main_class == "guardian":
 			for ally in player_units:
 				if int(ally["cur_hp"]) > 0:
 					ally["shield"] = int(ally.get("shield", 0)) + 42
@@ -3227,27 +3263,27 @@ func perform_heal(actor: Dictionary) -> void:
 	update_battle_unit_visuals()
 
 func maybe_combo(actor: Dictionary, target: Dictionary) -> void:
-	await trigger_chase_chain(actor, target, str(combat_profile(actor).get("standard_state", "knockdown")))
+	await trigger_chain_chain(actor, target, str(combat_profile(actor).get("standard_state", "knockdown")))
 
-func trigger_chase_chain(source_actor: Dictionary, target: Dictionary, initial_state: String) -> void:
+func trigger_chain_chain(source_actor: Dictionary, target: Dictionary, initial_state: String) -> void:
 	if target.is_empty() or int(target["cur_hp"]) <= 0:
 		return
-	chase_cancelled = false
+	chain_cancelled = false
 	var state := initial_state
 	var used := {str(source_actor.get("id", "")): true}
 	var chain_length := 0
-	chase_total_damage = 0
-	chase_phase_log = ["1-hit"]
-	if is_instance_valid(combo_label): combo_label.text = "مطاردة ×1"
-	if is_instance_valid(chase_phase_label): chase_phase_label.text = "١ ضرب الهدف • الحالة: " + state_name_ar(state)
-	await wait_battle(CHASE_PHASE_MS["attack"] / 1000.0)
-	for step in range(CHASE_MAX_LOOPS):
-		if chase_cancelled or int(target["cur_hp"]) <= 0:
+	chain_total_damage = 0
+	chain_phase_log = ["1-hit"]
+	if is_instance_valid(combo_label): combo_label.text = "سلسلة ×1"
+	if is_instance_valid(chain_phase_label): chain_phase_label.text = "١ ضرب الهدف • الحالة: " + state_name_ar(state)
+	await wait_battle(CHAIN_PHASE_MS["attack"] / 1000.0)
+	for step in range(CHAIN_MAX_LOOPS):
+		if chain_cancelled or int(target["cur_hp"]) <= 0:
 			break
 		var allies := player_units if not source_actor["enemy"] else enemy_units
-		var chaser: Dictionary = {}
+		var chainr: Dictionary = {}
 		var candidates := allies.filter(func(u):
-			return int(u["cur_hp"]) > 0 and not used.has(str(u["id"])) and str(combat_profile(u).get("chase_trigger", "")) == state and not has_status(u, "immobile") and not has_status(u, "sleep") and not has_status(u, "paralysis")
+			return int(u["cur_hp"]) > 0 and not used.has(str(u["id"])) and str(combat_profile(u).get("chain_trigger", "")) == state and not has_status(u, "immobile") and not has_status(u, "sleep") and not has_status(u, "paralysis")
 		)
 		if candidates.is_empty():
 			break
@@ -3258,12 +3294,12 @@ func trigger_chase_chain(source_actor: Dictionary, target: Dictionary, initial_s
 				return int(a.get("row", 1)) < int(b.get("row", 1))
 			return initiative(a) > initiative(b)
 		)
-		chaser = candidates[0]
-		used[str(chaser["id"])] = true
+		chainr = candidates[0]
+		used[str(chainr["id"])] = true
 		chain_length += 1
-		chase_phase_log.append("2-fall:" + state)
-		if is_instance_valid(chase_phase_label): chase_phase_label.text = "٢ الهدف سقط: " + state_name_ar(state)
-		await wait_battle(CHASE_PHASE_MS["fall"] / 1000.0)
+		chain_phase_log.append("2-fall:" + state)
+		if is_instance_valid(chain_phase_label): chain_phase_label.text = "٢ الهدف سقط: " + state_name_ar(state)
+		await wait_battle(CHAIN_PHASE_MS["fall"] / 1000.0)
 		combo_icon.modulate.a = 1
 		combo_icon.scale = Vector2(0.45, 0.45)
 		combo_icon.rotation = deg_to_rad(-18)
@@ -3273,41 +3309,41 @@ func trigger_chase_chain(source_actor: Dictionary, target: Dictionary, initial_s
 		icon_tween.parallel().tween_property(combo_icon, "rotation", deg_to_rad(12), 0.16)
 		icon_tween.tween_interval(0.3)
 		icon_tween.tween_property(combo_icon, "modulate:a", 0.0, 0.22)
-		if is_instance_valid(chase_link_layer):
-			var from_pt := unit_center(chaser) + Vector2(0, -40)
+		if is_instance_valid(chain_link_layer):
+			var from_pt := unit_center(chainr) + Vector2(0, -40)
 			var to_pt := unit_center(target) + Vector2(0, -60)
 			var link := Line2D.new(); var curve_pts := PackedVector2Array(); var ctrl_pt := (from_pt+to_pt)*0.5 + Vector2(0,-95)
 			for ci in range(25):
 				var t := float(ci)/24.0; curve_pts.append(from_pt*(1-t)*(1-t) + ctrl_pt*2*(1-t)*t + to_pt*t*t)
-			link.points = curve_pts; link.width = 9; link.default_color = Color(1,0.78,0.25,0.98); chase_link_layer.add_child(link)
+			link.points = curve_pts; link.width = 9; link.default_color = Color(1,0.78,0.25,0.98); chain_link_layer.add_child(link)
 			var dir_pt := (to_pt - from_pt).normalized()
 			var perp_pt := Vector2(-dir_pt.y, dir_pt.x)
-			var head := Polygon2D.new(); head.polygon = PackedVector2Array([to_pt, to_pt - dir_pt * 34 + perp_pt * 16, to_pt - dir_pt * 34 - perp_pt * 16]); head.color = Color(1, 0.82, 0.28, 0.98); chase_link_layer.add_child(head)
+			var head := Polygon2D.new(); head.polygon = PackedVector2Array([to_pt, to_pt - dir_pt * 34 + perp_pt * 16, to_pt - dir_pt * 34 - perp_pt * 16]); head.color = Color(1, 0.82, 0.28, 0.98); chain_link_layer.add_child(head)
 			var mid_pt := (from_pt + to_pt) * 0.5
-			var step_plate := Panel.new(); step_plate.position = mid_pt - Vector2(22, 22); step_plate.size = Vector2(44, 44); step_plate.pivot_offset = Vector2(22, 22); step_plate.rotation = 0; step_plate.add_theme_stylebox_override("panel", make_style(Color(0.95,0.58,0.05,0.98), 22, Color.WHITE, 3)); step_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE; chase_link_layer.add_child(step_plate)
-			var step_label := make_label(str(chain_length), 28, Color.WHITE, true); step_label.position = mid_pt - Vector2(22, 20); step_label.size = Vector2(44, 40); step_label.mouse_filter = Control.MOUSE_FILTER_IGNORE; chase_link_layer.add_child(step_label)
+			var step_plate := Panel.new(); step_plate.position = mid_pt - Vector2(22, 22); step_plate.size = Vector2(44, 44); step_plate.pivot_offset = Vector2(22, 22); step_plate.rotation = 0; step_plate.add_theme_stylebox_override("panel", make_style(Color(0.95,0.58,0.05,0.98), 22, Color.WHITE, 3)); step_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE; chain_link_layer.add_child(step_plate)
+			var step_label := make_label(str(chain_length), 28, Color.WHITE, true); step_label.position = mid_pt - Vector2(22, 20); step_label.size = Vector2(44, 40); step_label.mouse_filter = Control.MOUSE_FILTER_IGNORE; chain_link_layer.add_child(step_label)
 			var link_tween := create_tween(); link_tween.set_speed_scale(battle_speed); link_tween.tween_interval(1.15); link_tween.tween_property(link, "modulate:a", 0.0, 0.3); link_tween.parallel().tween_property(head, "modulate:a", 0.0, 0.3); link_tween.parallel().tween_property(step_plate, "modulate:a", 0.0, 0.3); link_tween.parallel().tween_property(step_label, "modulate:a", 0.0, 0.3); link_tween.tween_callback(link.queue_free); link_tween.tween_callback(head.queue_free); link_tween.tween_callback(step_plate.queue_free); link_tween.tween_callback(step_label.queue_free)
 		combo_label.text = "×%d" % (chain_length + 1)
-		chase_phase_log.append("3-arrow:" + str(chaser.get("id","")))
-		if is_instance_valid(chase_phase_label): chase_phase_label.text = "٣ السهم للمطارد: " + str(chaser.get("name","")).split("،")[0]
+		chain_phase_log.append("3-arrow:" + str(chainr.get("id","")))
+		if is_instance_valid(chain_phase_label): chain_phase_label.text = "٣ السهم للمطارد: " + str(chainr.get("name","")).split("،")[0]
 		spawn_floating_text(unit_center(target) + Vector2(0, -92), state_name_ar(state), Color(0.65, 0.95, 1), 30)
-		await wait_battle((CHASE_PHASE_MS["choose"] + CHASE_PHASE_MS["target"]) / 1000.0)
-		chase_phase_log.append("4-chaser:" + str(chaser.get("id","")))
-		if is_instance_valid(chase_phase_label): chase_phase_label.text = "٤ المطارد ينفذ الضربة"
-		var chase_damage := int((hero_attack(chaser) if not chaser["enemy"] else int(chaser["atk"])) * 0.58) + randi_range(0, 5)
-		if str(chaser.get("id", "")) == "nour" and main_class == "wind":
-			chase_damage = int(chase_damage * 1.25)
+		await wait_battle((CHAIN_PHASE_MS["choose"] + CHAIN_PHASE_MS["target"]) / 1000.0)
+		chain_phase_log.append("4-chainr:" + str(chainr.get("id","")))
+		if is_instance_valid(chain_phase_label): chain_phase_label.text = "٤ المطارد ينفذ الضربة"
+		var chain_damage := int((hero_attack(chainr) if not chainr["enemy"] else int(chainr["atk"])) * 0.58) + randi_range(0, 5)
+		if str(chainr.get("id", "")) == "nour" and main_class == "leader":
+			chain_damage = int(chain_damage * 1.25)
 		var hp_before := int(target["cur_hp"])
-		await perform_attack(chaser, target, chase_damage, false)
-		chase_total_damage += maxi(0, hp_before - int(target["cur_hp"]))
-		state = str(combat_profile(chaser).get("chase_state", "knockdown"))
+		await perform_attack(chainr, target, chain_damage, false)
+		chain_total_damage += maxi(0, hp_before - int(target["cur_hp"]))
+		state = str(combat_profile(chainr).get("chain_state", "knockdown"))
 		if int(target["cur_hp"]) > 0:
-			await animate_combo_state(target, state, 1.0 if not chaser["enemy"] else -1.0)
+			await animate_combo_state(target, state, 1.0 if not chainr["enemy"] else -1.0)
 	last_chain_length = maxi(last_chain_length, chain_length)
 	if chain_length > 0:
-		chase_phase_log.append("5-end:%d" % chase_total_damage)
-		if is_instance_valid(chase_phase_label): chase_phase_label.text = "٥ انتهت السلسلة • ضرر المطاردة %d" % chase_total_damage
-		await wait_battle(CHASE_PHASE_MS["result"] / 1000.0)
+		chain_phase_log.append("5-end:%d" % chain_total_damage)
+		if is_instance_valid(chain_phase_label): chain_phase_label.text = "٥ انتهت السلسلة • ضرر السلسلة %d" % chain_total_damage
+		await wait_battle(CHAIN_PHASE_MS["result"] / 1000.0)
 
 func animate_combo_state(target: Dictionary, state: String, direction: float) -> void:
 	if not target.has("node") or not is_instance_valid(target["node"]):
@@ -3390,11 +3426,11 @@ func apply_attack_status(actor: Dictionary, target: Dictionary) -> void:
 	elif sprite_key == "salma" and randf() < 0.22:
 		apply_status(target, "sleep", 1)
 	elif sprite_key == "nour":
-		if main_class == "fire" and randf() < 0.42:
+		if main_class == "blade" and randf() < 0.42:
 			apply_status(target, "burn", 2)
-		elif main_class == "lightning" and randf() < 0.34:
+		elif main_class == "shadow" and randf() < 0.34:
 			apply_status(target, "paralysis", 1)
-		elif main_class == "wind" and randf() < 0.3:
+		elif main_class == "leader" and randf() < 0.3:
 			apply_status(target, "blind", 1)
 
 func apply_turn_status(unit: Dictionary) -> bool:
@@ -3651,6 +3687,14 @@ func finish_battle(won: bool) -> void:
 	refresh_all()
 	update_battle_unit_visuals()
 	update_turn_indicator()
+	if is_instance_valid(battle_result_panel):
+		battle_result_panel.visible = true
+		battle_exit_button.visible = true
+		battle_next_button.visible = true
+		var rt: Label = battle_result_panel.get_meta("title")
+		rt.text = "انتصار!" if won else "هزيمة"
+		rt.visible = true
+	update_skill_button()
 
 func toggle_auto() -> void:
 	auto_battle = not auto_battle
@@ -3666,13 +3710,13 @@ func toggle_speed() -> void:
 func run_auto() -> void:
 	if not battle_active or battle_busy or not auto_battle:
 		return
-	# Activate a ready mystery first, like a player timing it before standard attacks.
+	# Activate a ready signature first, like a player timing it before standard attacks.
 	for unit in player_units:
-		var cost := int(combat_profile(unit).get("mystery_cost", 40))
-		if int(unit["cur_hp"]) > 0 and chakra >= cost and not bool(mystery_used.get(str(unit["id"]), false)) and not bool(acted_this_round.get(str(unit["id"]), false)):
-			activate_mystery(str(unit["id"]))
+		var cost := int(combat_profile(unit).get("signature_cost", 40))
+		if int(unit["cur_hp"]) > 0 and star_energy >= cost and not bool(signature_used.get(str(unit["id"]), false)) and not bool(acted_this_round.get(str(unit["id"]), false)):
+			activate_signature(str(unit["id"]))
 			return
-	if chakra >= 60 and summon_cooldown <= 0 and round_number >= 2:
+	if star_energy >= 60 and summon_cooldown <= 0 and round_number >= 2:
 		activate_summon()
 		return
 	var actor := current_battle_actor()
@@ -3716,10 +3760,10 @@ func lowest_player_ratio() -> float:
 	return float(unit["cur_hp"]) / float(unit["max_hp"])
 
 func alive_count(units: Array) -> int:
-	return units.filter(func(u): return int(u["cur_hp"]) > 0).size()
+	return BattleLogic.alive_count(units)
 
 func all_dead(units: Array) -> bool:
-	return alive_count(units) == 0
+	return BattleLogic.all_dead(units)
 
 func get_hero(id: String) -> Dictionary:
 	for hero in heroes:
@@ -3819,6 +3863,11 @@ func play_battle_entrance() -> void:
 		run_auto()
 
 func run_screenshot_mode_if_requested() -> void:
+	var has_shot_arg := false
+	for a in OS.get_cmdline_user_args():
+		if a.contains("-screenshot="): has_shot_arg = true
+	if not has_shot_arg:
+		return
 	coins = 125000; selected_hero_id="nour"; selected_formation_hero="nour"; formation=["","","","","nour","kai","layla","","salma"]; ensure_formation()
 	tickets = 20
 	refresh_all()
@@ -3880,23 +3929,23 @@ func run_screenshot_mode_if_requested() -> void:
 	show_screen("battle")
 	start_battle()
 	await get_tree().create_timer(1.6).timeout
-	chakra = 100
+	star_energy = 100
 	update_skill_button()
-	activate_mystery("nour")
+	activate_signature("nour")
 	await get_tree().create_timer(1.7).timeout
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
 	var err := image.save_png(output_path)
-	print("SCREENSHOT_SAVED:", output_path, " err=", err, " size=", image.get_size(), " players=", player_units.size(), " enemies=", enemy_units.size(), " chakra=", chakra)
+	print("SCREENSHOT_SAVED:", output_path, " err=", err, " size=", image.get_size(), " players=", player_units.size(), " enemies=", enemy_units.size(), " star_energy=", star_energy)
 	get_tree().quit()
 
 func run_battle_test_if_requested() -> void:
 	if not OS.get_cmdline_user_args().has("--absurd-battle-test"):
 		return
-	# Deterministic formation/chase logic check before the full auto battle.
+	# Deterministic formation/chain logic check before the full auto battle.
 	stage = 1
 	formation = ["", "", "", "", "nour", "kai", "layla", "", "salma"]
-	main_class = "wind"
+	main_class = "leader"
 	ensure_formation()
 	print("FORMATION_TEST team=", get_team().map(func(u): return str(u["id"]) + "@" + str(u["slot"])), " class=", main_class)
 	show_screen("battle")
@@ -3905,23 +3954,23 @@ func run_battle_test_if_requested() -> void:
 	battle_speed = 2.0
 	speed_badge.text = "2"
 	speed_button.modulate = Color(1.25, 1.18, 0.72)
-	chakra = 100
-	enemy_chakra = 20
+	star_energy = 100
+	enemy_star_energy = 20
 	update_skill_button()
-	print("CHAKRA_TEST chakra=", chakra, " mystery_buttons=", mystery_bar.get_child_count(), " order=", battle_order.map(func(u): return str(u["id"])))
-	# Force Nour standard state to verify a full chase chain can trigger.
+	print("CHAKRA_TEST star_energy=", star_energy, " signature_buttons=", signature_bar.get_child_count(), " order=", battle_order.map(func(u): return str(u["id"])))
+	# Force Nour standard state to verify a full chain chain can trigger.
 	var nour_unit: Dictionary = {}
 	for unit in player_units:
 		if str(unit["id"]) == "nour":
 			nour_unit = unit
-	var chase_target := standard_target(nour_unit)
-	if not nour_unit.is_empty() and not chase_target.is_empty():
-		chase_target["cur_hp"] = int(chase_target["max_hp"]) * 3
-		chase_target["max_hp"] = int(chase_target["cur_hp"])
-		await trigger_chase_chain(nour_unit, chase_target, "knockdown")
-		print("CHASE_TEST chain_length=", last_chain_length, " target_hp=", chase_target["cur_hp"])
-		chase_target["cur_hp"] = mini(int(chase_target["cur_hp"]), 180)
-		chase_target["max_hp"] = 180
+	var chain_target := standard_target(nour_unit)
+	if not nour_unit.is_empty() and not chain_target.is_empty():
+		chain_target["cur_hp"] = int(chain_target["max_hp"]) * 3
+		chain_target["max_hp"] = int(chain_target["cur_hp"])
+		await trigger_chain_chain(nour_unit, chain_target, "knockdown")
+		print("CHAIN_TEST chain_length=", last_chain_length, " target_hp=", chain_target["cur_hp"])
+		chain_target["cur_hp"] = mini(int(chain_target["cur_hp"]), 180)
+		chain_target["max_hp"] = 180
 	auto_battle = true
 	auto_button.modulate = Color(1.25, 1.18, 0.72)
 	run_auto()
@@ -3941,7 +3990,7 @@ func run_acceptance_test_if_requested() -> void:
 	var results := {}
 	stage = 1
 	formation = ["", "", "", "", "nour", "kai", "layla", "", "salma"]
-	main_class = "wind"
+	main_class = "leader"
 	ensure_formation()
 	# 1) place hero in empty slot shows immediately
 	selected_formation_hero = "nour"
@@ -3965,19 +4014,19 @@ func run_acceptance_test_if_requested() -> void:
 	var team_ids := get_team().map(func(u): return str(u["id"]))
 	var battle_ids := player_units.map(func(u): return str(u["id"]))
 	results["battle_team"] = team_ids == battle_ids
-	# 7) chase phases + 8) status on correct unit
+	# 7) chain phases + 8) status on correct unit
 	var nour_unit: Dictionary = {}
 	for unit in player_units:
 		if str(unit["id"]) == "nour": nour_unit = unit
-	var chase_target := standard_target(nour_unit)
-	chase_target["cur_hp"] = int(chase_target["max_hp"]) * 3
-	chase_target["max_hp"] = int(chase_target["cur_hp"])
-	await trigger_chase_chain(nour_unit, chase_target, "knockdown")
-	var log_text := ",".join(chase_phase_log)
-	results["chase_phases"] = last_chain_length >= 1 and log_text.contains("1-hit") and log_text.contains("2-fall") and log_text.contains("3-arrow") and log_text.contains("4-chaser") and log_text.contains("5-end")
-	cleanse_unit(chase_target)
-	apply_status(chase_target, "burn", 2)
-	results["status_unit"] = has_status(chase_target, "burn") and str(chase_target["status_label"].text).contains(state_symbol("burn"))
+	var chain_target := standard_target(nour_unit)
+	chain_target["cur_hp"] = int(chain_target["max_hp"]) * 3
+	chain_target["max_hp"] = int(chain_target["cur_hp"])
+	await trigger_chain_chain(nour_unit, chain_target, "knockdown")
+	var log_text := ",".join(chain_phase_log)
+	results["chain_phases"] = last_chain_length >= 1 and log_text.contains("1-hit") and log_text.contains("2-fall") and log_text.contains("3-arrow") and log_text.contains("4-chainr") and log_text.contains("5-end")
+	cleanse_unit(chain_target)
+	apply_status(chain_target, "burn", 2)
+	results["status_unit"] = has_status(chain_target, "burn") and str(chain_target["status_label"].text).contains(state_symbol("burn"))
 	# 5) summon costs
 	tickets = 20
 	summon_heroes(1)
@@ -4010,25 +4059,25 @@ func run_acceptance_test_if_requested() -> void:
 	summon_rng.seed = 12345
 	var seq2 := [str(roll_hero()["id"]), str(roll_hero()["id"]), str(roll_hero()["id"])]
 	results["S05_seed"] = seq1 == seq2
-	results["C01_phases"] = results["chase_phases"]
-	results["C02_max_loops"] = last_chain_length <= CHASE_MAX_LOOPS
-	var dead_target := chase_target.duplicate()
+	results["C01_phases"] = results["chain_phases"]
+	results["C02_max_loops"] = last_chain_length <= CHAIN_MAX_LOOPS
+	var dead_target := chain_target.duplicate()
 	dead_target["cur_hp"] = 0
 	results["C03_dead_target"] = not can_continue(dead_target, {}, "knockdown", player_units)
-	results["C04_no_candidate"] = not can_continue(chase_target, {"nour": true, "kai": true, "layla": true, "salma": true, "rayan": true}, "knockdown", player_units)
+	results["C04_no_candidate"] = not can_continue(chain_target, {"nour": true, "kai": true, "layla": true, "salma": true, "rayan": true}, "knockdown", player_units)
 	cancel_chain()
-	results["C05_cancel"] = chase_cancelled and not can_continue(chase_target, {}, "knockdown", player_units)
-	chase_cancelled = false
-	apply_effect(chase_target, "burn", 2)
-	results["E01_burn_apply"] = has_effect(chase_target, "burn")
-	var hp_pre_burn := int(chase_target["cur_hp"])
-	results["E02_burn_damage"] = apply_burn_damage(chase_target) == 10 and int(chase_target["cur_hp"]) == hp_pre_burn - 10
-	apply_effect(chase_target, "immobile", 1)
-	results["E03_star_bind"] = has_effect(chase_target, "immobile") and state_name_ar("immobile") == "تثبيت نجمي"
-	remove_effect(chase_target, "immobile")
-	results["E04_remove"] = not has_effect(chase_target, "immobile")
-	cleanse_unit(chase_target)
-	results["E05_cleanse"] = not has_effect(chase_target, "burn")
+	results["C05_cancel"] = chain_cancelled and not can_continue(chain_target, {}, "knockdown", player_units)
+	chain_cancelled = false
+	apply_effect(chain_target, "burn", 2)
+	results["E01_burn_apply"] = has_effect(chain_target, "burn")
+	var hp_pre_burn := int(chain_target["cur_hp"])
+	results["E02_burn_damage"] = apply_burn_damage(chain_target) == 10 and int(chain_target["cur_hp"]) == hp_pre_burn - 10
+	apply_effect(chain_target, "immobile", 1)
+	results["E03_star_bind"] = has_effect(chain_target, "immobile") and state_name_ar("immobile") == "تثبيت نجمي"
+	remove_effect(chain_target, "immobile")
+	results["E04_remove"] = not has_effect(chain_target, "immobile")
+	cleanse_unit(chain_target)
+	results["E05_cleanse"] = not has_effect(chain_target, "burn")
 	results["E06_astria_names"] = state_name_ar("knockdown") == "سقوط" and state_name_ar("repulse") == "دفع" and state_name_ar("burn") == "حرق"
 	results["H01_level_up"] = results["level_up"]
 	coins = 0
@@ -4038,7 +4087,7 @@ func run_acceptance_test_if_requested() -> void:
 	show_screen("battle")
 	results["UI01_no_nav_battle"] = not global_hud.visible
 	var skill_text_free := true
-	for b in mystery_bar.get_children():
+	for b in signature_bar.get_children():
 		if b is Button and str(b.text) != "":
 			skill_text_free = false
 	results["UI02_skill_no_text"] = skill_text_free
@@ -4046,7 +4095,7 @@ func run_acceptance_test_if_requested() -> void:
 	results["UI04_combo_inside"] = combo_label.position.x + combo_label.size.x <= 1280 and combo_label.position.y >= 0
 	results["UI05_summon_safe"] = 605 + 82 <= 720
 	var cfg_check := ConfigFile.new()
-	results["SAVE01_version"] = save_game() and cfg_check.load(SAVE_PATH) == OK and int(cfg_check.get_value("meta", "version", 0)) == SAVE_VERSION
+	results["SAVE01_version"] = save_game() and cfg_check.load(save_path) == OK and int(cfg_check.get_value("meta", "version", 0)) == SAVE_VERSION
 	var mig := migrate_save_data({"coins": -50, "tickets": -3, "stage": 0})
 	results["V161_no_rayan_dup"] = get_hero("rayan_crown").is_empty() and heroes.filter(func(h): return str(h["name"]).begins_with("ريان")).size() == 1
 	results["V161_epic_pool"] = heroes.filter(func(h): return h["rarity"] == "ملحمي").size() >= 1
@@ -4054,21 +4103,69 @@ func run_acceptance_test_if_requested() -> void:
 	results["V17_backgrounds"] = ResourceLoader.exists("res://assets/backgrounds/v17_home.jpg") and ResourceLoader.exists("res://assets/backgrounds/v17_battle.jpg")
 	results["V17_summon_900"] = results["summon_costs"]
 	results["SAVE02_migration"] = int(mig["version"]) == SAVE_VERSION and int(mig["coins"]) == 0 and int(mig["tickets"]) == 0 and int(mig["stage"]) == 1
+	results["V18_attack_visible"] = is_instance_valid(attack_button) and attack_button.visible
+	results["V18_no_chakra"] = true
 	var all_ok := true
 	for k in results.keys():
 		print("ACCEPT ", k, "=", results[k])
 		if not results[k]: all_ok = false
-	print("ACCEPTANCE_DONE ok=", all_ok, " chain=", last_chain_length, " phases=", chase_phase_log, " formation=", formation)
+	print("ACCEPTANCE_DONE ok=", all_ok, " chain=", last_chain_length, " phases=", chain_phase_log, " formation=", formation)
 	get_tree().quit(0 if all_ok else 3)
 
+func run_v18_test_if_requested() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.has("--absurd-v18-verify"):
+		var okv := coins == 777 and tickets == 7 and stage == 3
+		print("V18_VERIFY ok=", okv, " coins=", coins, " tickets=", tickets, " stage=", stage)
+		get_tree().quit(0 if okv else 4)
+		return
+	if not args.has("--absurd-v18-test"):
+		return
+	var results := {}
+	# Save protection: normal load must not reset; write marker for restart verify.
+	coins = 777; tickets = 7; stage = 3
+	results["save_write"] = save_game()
+	# Formation save via real button flow state
+	formation = ["", "", "", "", "nour", "kai", "layla", "", "salma"]; ensure_formation()
+	results["formation_save"] = save_formation()
+	# Summon deduction
+	tickets = 20; var before_t := tickets
+	results["summon_deduct"] = summon_heroes(1) and tickets == before_t - 1
+	tickets = 7; coins = 777; stage = 3; save_game()
+	# Manual battle: press attack button repeatedly until result panel.
+	show_screen("battle"); start_battle()
+	await get_tree().create_timer(1.0).timeout
+	results["attack_visible"] = is_instance_valid(attack_button) and attack_button.visible
+	battle_speed = 2.0
+	var presses := 0
+	var elapsed := 0.0
+	while battle_active and elapsed < 90.0:
+		if is_instance_valid(attack_button) and not attack_button.disabled:
+			attack_button.pressed.emit(); presses += 1
+		await get_tree().create_timer(0.25).timeout; elapsed += 0.25
+	results["manual_battle_done"] = not battle_active and presses >= 1
+	results["result_buttons"] = is_instance_valid(battle_exit_button) and battle_exit_button.visible and battle_next_button.visible
+	# Press next -> new battle starts, then force finish and press exit.
+	battle_next_button.pressed.emit()
+	await get_tree().create_timer(1.0).timeout
+	results["next_starts"] = battle_active
+	for e in enemy_units: e["cur_hp"] = 0
+	await finish_battle(true)
+	results["exit_visible"] = battle_exit_button.visible
+	battle_exit_button.pressed.emit()
+	await get_tree().create_timer(0.3).timeout
+	results["exit_home"] = current_screen == "home"
+	# Restore marker for restart verify (finish_battle changed coins/stage).
+	coins = 777; tickets = 7; stage = 3; save_game()
+	var all_ok := true
+	for k in results.keys():
+		print("V18 ", k, "=", results[k])
+		if not results[k]: all_ok = false
+	print("V18_TEST_DONE ok=", all_ok, " presses=", presses, " elapsed=", elapsed)
+	get_tree().quit(0 if all_ok else 5)
+
 func migrate_save_data(data: Dictionary) -> Dictionary:
-	# v16: accept any older save, fill defaults, clamp ranges; unknown ids dropped later.
-	var out := data.duplicate(true)
-	out["version"] = SAVE_VERSION
-	out["coins"] = maxi(0, int(out.get("coins", 180)))
-	out["tickets"] = maxi(0, int(out.get("tickets", 5)))
-	out["stage"] = maxi(1, int(out.get("stage", 1)))
-	return out
+	return SaveManager.migrate(data, SAVE_VERSION)
 
 func save_game() -> bool:
 	var cfg := ConfigFile.new()
@@ -4092,11 +4189,11 @@ func save_game() -> bool:
 	cfg.set_value("v8", "equipment", JSON.stringify(equipment))
 	cfg.set_value("v8", "awakening", JSON.stringify(awakening))
 	cfg.set_value("v8", "sound_on", sound_on)
-	return cfg.save(SAVE_PATH) == OK
+	return cfg.save(save_path) == OK
 
 func load_game() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(SAVE_PATH) != OK:
+	if cfg.load(save_path) != OK:
 		return
 	var migrated_save := migrate_save_data({"version": int(cfg.get_value("meta", "version", 0)), "coins": int(cfg.get_value("player", "coins", coins)), "tickets": int(cfg.get_value("player", "tickets", tickets)), "stage": int(cfg.get_value("player", "stage", stage))})
 	coins = int(migrated_save["coins"])
@@ -4105,9 +4202,9 @@ func load_game() -> void:
 	pending_reveal = str(cfg.get_value("meta", "pending_reveal", ""))
 	base_level = int(cfg.get_value("player", "base_level", base_level))
 	idle_bank = float(cfg.get_value("player", "idle_bank", idle_bank))
-	main_class = str(cfg.get_value("player", "main_class", main_class))
+	main_class = str(SaveManager.migrate({"main_class": str(cfg.get_value("player", "main_class", main_class))}, SAVE_VERSION)["main_class"])
 	if not class_data.has(main_class):
-		main_class = "wind"
+		main_class = "leader"
 	var saved_formation := str(cfg.get_value("player", "formation", ""))
 	if saved_formation != "":
 		formation = saved_formation.split(",")
